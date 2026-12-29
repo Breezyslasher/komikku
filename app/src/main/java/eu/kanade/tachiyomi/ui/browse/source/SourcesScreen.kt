@@ -26,5 +26,12 @@ class SourcesScreen(private val smartSearchConfig: SmartSearchConfig?) : Screen(
     /**
      * initialized when invoking [MangaScreen.openSmartSearch] or [RecommendsScreen]
      */
-    data class SmartSearchConfig(val origTitle: String, val origMangaId: Long? = null) : Serializable
+    data class SmartSearchConfig(
+        val origTitle: String,
+        val origMangaId: Long? = null,
+        // KMK -->
+        val otherTitles: List<String> = emptyList(),
+        val isRecommendation: Boolean = false,
+        // KMK <--
+    ) : Serializable
 }

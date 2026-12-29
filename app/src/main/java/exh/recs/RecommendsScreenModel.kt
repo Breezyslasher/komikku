@@ -6,6 +6,10 @@ import androidx.compose.runtime.produceState
 import cafe.adriel.voyager.core.model.StateScreenModel
 import eu.kanade.presentation.util.ioCoroutineScope
 import exh.log.xLogE
+import exh.pref.MangaBrainPreferences
+import exh.recs.sources.MangaBrainFilters
+import exh.recs.sources.MangaBrainPagingSource
+import exh.recs.sources.MangaBrainSessionFilters
 import exh.recs.sources.RECOMMENDS_SOURCE
 import exh.recs.sources.RecommendationPagingSource
 import exh.recs.sources.RecommendationSource
@@ -15,7 +19,9 @@ import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toPersistentMap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.collectLatest
@@ -30,6 +36,7 @@ import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import uy.kohesive.injekt.injectLazy
 
 open class RecommendsScreenModel(
     private val args: RecommendsScreen.Args,
@@ -77,43 +84,81 @@ open class RecommendsScreenModel(
                     if (state.value.items[recSource] !is RecommendationItemResult.Loading) {
                         return@async
                     }
-
-                    try {
-                        val page = withContext(coroutineDispatcher) {
-                            recSource.requestNextPage(1)
-                        }
-
-                        val recSourceId = recSource.associatedSourceId
-                        val titles = if (recSourceId != null) {
-                            // If the recommendation is associated with a source, resolve it
-                            page.mangas.map { it.toDomainManga(recSourceId) }
-                                .let { networkToLocalManga(it) }
-                        } else {
-                            // Otherwise, skip this step. The user will be prompted to choose a source via SmartSearch
-                            page.mangas.map { it.toDomainManga(RECOMMENDS_SOURCE) }
-                        }
-                            .distinctBy { it.url }
-
-                        if (isActive) {
-                            updateItem(recSource, RecommendationItemResult.Success(titles))
-                        }
-                        // KMK -->
-                        // Throwable, not Exception: an Error from an extension (TODO(), a class missing from the app)
-                        // would fail every recommendation source and crash the app. A cancelled load sends nothing.
-                    } catch (e: Throwable) {
-                        // Only its message is shown, so log an Error's stack trace
-                        if (e is Error) {
-                            this@RecommendsScreenModel.xLogE("Recommendations failed in ${recSource.name}", e)
-                        }
-                        // KMK <--
-                        if (isActive) {
-                            updateItem(recSource, RecommendationItemResult.Error(e))
-                        }
-                    }
+                    loadSource(recSource)
                 }
             }.awaitAll()
         }
     }
+
+    private suspend fun CoroutineScope.loadSource(recSource: RecommendationPagingSource) {
+        try {
+            val page = withContext(coroutineDispatcher) {
+                recSource.requestNextPage(1)
+            }
+
+            val recSourceId = recSource.associatedSourceId
+            val titles = if (recSourceId != null) {
+                // If the recommendation is associated with a source, resolve it
+                page.mangas.map { it.toDomainManga(recSourceId) }
+                    .let { networkToLocalManga(it) }
+            } else {
+                // Otherwise, skip this step. The user will be prompted to choose a source via SmartSearch
+                page.mangas.map { it.toDomainManga(RECOMMENDS_SOURCE) }
+            }
+                .distinctBy { it.url }
+
+            if (isActive) {
+                updateItem(recSource, RecommendationItemResult.Success(titles))
+            }
+            // KMK -->
+            // Throwable, not Exception: an Error from an extension (TODO(), a class missing from the app)
+            // would fail every recommendation source and crash the app. A cancelled load sends nothing.
+        } catch (e: Throwable) {
+            // Only its message is shown, so log an Error's stack trace
+            if (e is Error) {
+                this@RecommendsScreenModel.xLogE("Recommendations failed in ${recSource.name}", e)
+            }
+            // KMK <--
+            if (isActive) {
+                updateItem(recSource, RecommendationItemResult.Error(e))
+            }
+        }
+    }
+
+    // MangaBrain per-book filters -->
+    private val mangaBrainPrefs: MangaBrainPreferences by injectLazy()
+    private var mangaBrainJob: Job? = null
+
+    private val mangaBrainSource: MangaBrainPagingSource?
+        get() = state.value.items.keys.firstNotNullOfOrNull { it as? MangaBrainPagingSource }
+
+    /** Filters the MangaBrain row is using right now: this book's overrides, else the saved defaults. */
+    fun currentMangaBrainFilters(): MangaBrainFilters {
+        val mangaId = (args as? RecommendsScreen.Args.SingleSourceManga)?.mangaId
+        return mangaId?.let { MangaBrainSessionFilters[it] } ?: MangaBrainFilters.fromPreferences(mangaBrainPrefs)
+    }
+
+    /** Applies [filters] to this book only and re-runs just the MangaBrain row. */
+    fun applyMangaBrainFilters(filters: MangaBrainFilters) {
+        val mangaId = (args as? RecommendsScreen.Args.SingleSourceManga)?.mangaId ?: return
+        val source = mangaBrainSource ?: return
+        MangaBrainSessionFilters[mangaId] = filters
+        updateItem(source, RecommendationItemResult.Loading)
+        mangaBrainJob?.cancel()
+        mangaBrainJob = ioCoroutineScope.launch { loadSource(source) }
+    }
+
+    /** Saves [filters] as the defaults for every book, then applies them here. */
+    fun saveMangaBrainFiltersAsDefault(filters: MangaBrainFilters) {
+        filters.saveTo(mangaBrainPrefs)
+        applyMangaBrainFilters(filters)
+    }
+
+    override fun onDispose() {
+        (args as? RecommendsScreen.Args.SingleSourceManga)?.let { MangaBrainSessionFilters.clear(it.mangaId) }
+        super.onDispose()
+    }
+    // MangaBrain per-book filters <--
 
     @Composable
     fun getManga(initialManga: Manga): androidx.compose.runtime.State<Manga> {

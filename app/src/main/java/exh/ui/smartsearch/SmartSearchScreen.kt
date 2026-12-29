@@ -68,7 +68,10 @@ class SmartSearchScreen(
                     navigator.replace(
                         BrowseSourceScreen(
                             sourceId = screenModel.source.id,
-                            listingQuery = smartSearchConfig.origTitle,
+                            // KMK -->
+                            listingQuery = (results as? SmartSearchScreenModel.SearchResults.NotFound)?.listingQuery
+                                ?: smartSearchConfig.origTitle,
+                            // KMK <--
                             smartSearchConfig = smartSearchConfig,
                         ),
                     )

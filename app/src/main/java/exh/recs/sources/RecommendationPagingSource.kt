@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import exh.md.similar.MangaDexSimilarPagingSource
+import exh.pref.MangaBrainPreferences
 import exh.source.COMICK_IDS
 import exh.source.MANGADEX_IDS
 import kotlinx.serialization.json.Json
@@ -60,6 +61,10 @@ abstract class RecommendationPagingSource(
                 add(MangaUpdatesCommunityPagingSource(manga))
                 add(MangaUpdatesSimilarPagingSource(manga))
                 add(MyAnimeListPagingSource(manga))
+
+                if (Injekt.get<MangaBrainPreferences>().baseUrl().get().isNotBlank()) {
+                    add(MangaBrainPagingSource(manga))
+                }
 
                 // Only include MangaDex if the delegate sources are enabled and the source is MD-based
                 if (

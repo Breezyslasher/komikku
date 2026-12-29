@@ -4,7 +4,9 @@ import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import eu.kanade.tachiyomi.ui.browse.source.SourcesScreen
 import exh.log.xLogE
+import exh.recs.match.RecommendationMatcher
 import kotlinx.coroutines.CancellationException
+import mihon.domain.manga.model.toDomainManga
 import mihon.feature.migration.list.search.SmartSourceSearchEngine
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
@@ -26,12 +28,24 @@ class SmartSearchScreenModel(
     init {
         screenModelScope.launchIO {
             val result = try {
-                val resultManga = smartSearchEngine.deepSearch(source, config.origTitle)
+                // KMK -->
+                var listingQuery = config.origTitle
+                val resultManga = if (config.isRecommendation) {
+                    val result = RecommendationMatcher { source.getSearchManga(1, it, source.getFilterList()).mangas }
+                        .find(config.origTitle, config.otherTitles)
+                    listingQuery = result.query
+                    result.match?.toDomainManga(source.id)
+                } else {
+                    // KMK <--
+                    smartSearchEngine.deepSearch(source, config.origTitle)
+                }
                 if (resultManga != null) {
                     val localManga = networkToLocalManga(resultManga)
                     SearchResults.Found(localManga)
                 } else {
-                    SearchResults.NotFound
+                    // KMK -->
+                    SearchResults.NotFound(listingQuery)
+                    // KMK <--
                 }
                 // KMK -->
                 // Throwable, not Exception: an Error from the extension's search (TODO(), a class missing from the app)
@@ -60,7 +74,9 @@ class SmartSearchScreenModel(
 
     sealed class SearchResults {
         data class Found(val manga: Manga) : SearchResults()
-        data object NotFound : SearchResults()
+        // KMK -->
+        data class NotFound(val listingQuery: String) : SearchResults()
+        // KMK <--
         data object Error : SearchResults()
     }
 }
